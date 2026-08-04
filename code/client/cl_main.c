@@ -2961,6 +2961,82 @@ CL_Frame
 
 ==================
 */
+#ifdef __EMSCRIPTEN__
+#include <emscripten/emscripten.h>
+
+/*
+==================
+CL_ScoreBridgeFrame
+
+Emits match_start / score / match_end events to the embedding page.
+Reads the local player's playerState from the latest snapshot; indices
+match baseq3-derived mods (OpenArena): PERS_SCORE 0, PERS_RANK 2,
+PERS_KILLED 8; pm_type 5 == PM_INTERMISSION.
+==================
+*/
+#define SB_PERS_SCORE		0
+#define SB_PERS_RANK		2
+#define SB_PERS_KILLED		8
+#define SB_PM_INTERMISSION	5
+
+static void CL_ScoreBridgeEmit( const char *type, int score, int rank, int deaths ) {
+	char json[512];
+	char map[MAX_QPATH];
+
+	COM_StripExtension( COM_SkipPath( cl.mapname ), map, sizeof( map ) );
+	Com_sprintf( json, sizeof( json ),
+		"{\"type\":\"%s\",\"score\":%d,\"rank\":%d,\"deaths\":%d,\"map\":\"%s\",\"serverTime\":%d}",
+		type, score, rank, deaths, map, cl.snap.serverTime );
+	EM_ASM({
+		try {
+			var d = JSON.parse(UTF8ToString($0));
+			if (window.Q3Bridge && window.Q3Bridge.onEvent) window.Q3Bridge.onEvent(d);
+			window.dispatchEvent(new CustomEvent('q3event', { detail: d }));
+		} catch (e) {}
+	}, json);
+}
+
+static void CL_ScoreBridgeFrame( void ) {
+	static qboolean inMatch = qfalse;
+	static qboolean inIntermission = qfalse;
+	static int lastScore, lastDeaths;
+	int score, rank, deaths;
+	qboolean intermission;
+
+	if ( clc.state != CA_ACTIVE || !cl.snap.valid || clc.demoplaying ) {
+		inMatch = qfalse;
+		inIntermission = qfalse;
+		return;
+	}
+
+	score = cl.snap.ps.persistant[SB_PERS_SCORE];
+	rank = ( cl.snap.ps.persistant[SB_PERS_RANK] & ~0x4000 ) + 1; // strip RANK_TIED_FLAG
+	deaths = cl.snap.ps.persistant[SB_PERS_KILLED];
+	intermission = ( cl.snap.ps.pm_type == SB_PM_INTERMISSION );
+
+	if ( !inMatch || ( inIntermission && !intermission ) ) {
+		// fresh map load, or match restarted after intermission
+		inMatch = qtrue;
+		inIntermission = intermission;
+		lastScore = score;
+		lastDeaths = deaths;
+		CL_ScoreBridgeEmit( "match_start", score, rank, deaths );
+		return;
+	}
+
+	if ( score != lastScore || deaths != lastDeaths ) {
+		lastScore = score;
+		lastDeaths = deaths;
+		CL_ScoreBridgeEmit( "score", score, rank, deaths );
+	}
+
+	if ( intermission && !inIntermission ) {
+		CL_ScoreBridgeEmit( "match_end", score, rank, deaths );
+	}
+	inIntermission = intermission;
+}
+#endif
+
 void CL_Frame ( int msec ) {
 
 	if ( !com_cl_running->integer ) {
@@ -3107,6 +3183,10 @@ void CL_Frame ( int msec ) {
 	SCR_RunCinematic();
 
 	Con_RunConsole();
+
+#ifdef __EMSCRIPTEN__
+	CL_ScoreBridgeFrame();
+#endif
 
 	cls.framecount++;
 }

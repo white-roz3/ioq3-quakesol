@@ -746,6 +746,22 @@ char *Sys_ParseProtocolUri( const char *uri )
 #	endif
 #endif
 
+#ifdef __EMSCRIPTEN__
+/*
+=================
+Sys_QueueConsoleCommand
+
+Called from the embedding page via Module.ccall to queue a console
+command, e.g. for the web lobby to start a match or set the player name.
+=================
+*/
+EMSCRIPTEN_KEEPALIVE void Sys_QueueConsoleCommand( const char *cmd )
+{
+	Cbuf_AddText( cmd );
+	Cbuf_AddText( "\n" );
+}
+#endif
+
 /*
 =================
 Sys_SigHandler
@@ -888,7 +904,10 @@ int main( int argc, char **argv )
 	signal( SIGINT, Sys_SigHandler );
 
 #ifdef __EMSCRIPTEN__
-	emscripten_set_main_loop( Com_Frame, 0, 1 );
+	// Use setTimeout timing (fps > 0) rather than requestAnimationFrame so the
+	// game keeps running (throttled) when the page is hidden; game time is
+	// wall-clock based, so timers and timelimits stay correct.
+	emscripten_set_main_loop( Com_Frame, 60, 1 );
 #else
 	while( 1 )
 	{

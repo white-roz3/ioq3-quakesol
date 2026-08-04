@@ -7,6 +7,32 @@ canvas { max-width: 100%; max-height: 100%; min-width: 100%; min-height: 100%; o
 
 <canvas id=canvas></canvas>
 
+<div id=q3events style="position:fixed;top:8px;right:8px;max-width:340px;max-height:45%;overflow-y:auto;background:rgba(0,0,0,.7);color:#7fff7f;font:11px monospace;padding:6px;z-index:10;pointer-events:none;white-space:pre-wrap;"></div>
+
+<script>
+// Score bridge: the engine calls Q3Bridge.onEvent with match_start / score / match_end.
+// When embedded (e.g. by the lobby page), events are forwarded to the parent
+// via postMessage and the on-page debug overlay is hidden.
+window.Q3_EVENTS = [];
+const Q3_EMBEDDED = window.parent !== window;
+if (Q3_EMBEDDED) document.getElementById('q3events').style.display = 'none';
+window.Q3Bridge = {
+  onEvent(e) {
+    window.Q3_EVENTS.push(e);
+    if (Q3_EMBEDDED) {
+      window.parent.postMessage({ source: 'q3', event: e }, window.location.origin);
+      return;
+    }
+    console.log('[q3event]', JSON.stringify(e));
+    const el = document.getElementById('q3events');
+    if (el) {
+      el.textContent += `${e.type} score=${e.score} rank=${e.rank} deaths=${e.deaths} map=${e.map}\n`;
+      el.scrollTop = el.scrollHeight;
+    }
+  }
+};
+</script>
+
 <script type=module>
 // These strings are set in the generated HTML file in the build directory.
 const CLIENT_NAME = '@CLIENT_NAME@';
@@ -31,6 +57,8 @@ let generatedArguments = `
     +set sv_pure 0
     +set net_enabled 0
     +set r_mode -2
+    +set cl_voip 0
+    +set s_alCapture 0
     +set com_basegame "${com_basegame}"
     +set fs_basegame "${fs_basegame}"
     +set fs_game "${fs_game}"
@@ -45,7 +73,7 @@ const configPromise = EMSCRIPTEN_PRELOAD_FILE ? Promise.resolve({[BASEGAME]: {fi
   : fetch(configFilename).then(r => r.ok ? r.json() : { /* empty config */ });
 
 const ioquake3 = (await import(enginePath + `@CLIENT_BINARY@.js`)).default;
-ioquake3({
+const modulePromise = ioquake3({
     canvas: canvas,
     arguments: generatedArguments.trim().split(/\s+/),
     locateFile: (file) => enginePath + file,
@@ -81,4 +109,9 @@ ioquake3({
         }
     }],
 });
+
+window.Q3Module = await modulePromise;
+// Queue a console command from the page, e.g. Q3Console('addbot random 1').
+window.Q3Console = (cmd) =>
+    window.Q3Module.ccall('Sys_QueueConsoleCommand', null, ['string'], [cmd]);
 </script>
